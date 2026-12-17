@@ -58,6 +58,8 @@ npx supabase db push
 確認: 左メニュー **Table Editor** に `albums`, `photos` などのテーブルがあり、
 **Storage** に `photos` と `avatars` バケット (どちらも「Private」) があれば OK。
 
+> 写真・動画の実ファイルは Cloudflare R2 (S3 互換) に保存します。R2 の準備と `supabase secrets set S3_...`・`supabase functions deploy storage` は [STORAGE_MIGRATION.md](./STORAGE_MIGRATION.md) を参照。
+
 ## 4. 認証 (Authentication) を設定する
 
 ### 4-1. URL の設定

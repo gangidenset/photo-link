@@ -5,6 +5,7 @@
 //   ・画面を移動してもキューは保持される (グローバルストア)
 import { create } from 'zustand';
 import { supabase } from '@/lib/supabase';
+import { callStorage } from '@/lib/storageApi';
 import { queryClient } from '@/lib/queryClient';
 import { errorCode, isNetworkError, toMessage } from '@/lib/errors';
 import type { MediaType } from '@/types/db';
@@ -248,21 +249,26 @@ async function processItem(id: string) {
     patch(id, { photoId: reserved.id, status: 'uploading' });
     assertNotCanceled();
 
+    // 保存先 (R2 など) への送信用 URL を受け取る (予約した本人のパスだけ発行される)
+    const { urls } = await callStorage<{ urls: { path: string; url: string; content_type: string }[] }>('sign_upload', {
+      photo_id: reserved.id,
+    });
+    const urlFor = new Map(urls.map((u) => [u.path, u]));
+    assertNotCanceled();
+
     // 送信量に応じた進捗 (準備 5% + 送信 90% + 完了処理 5%)
-    const parts: { path: string; blob: Blob; type: string }[] = [];
-    if (reserved.thumb_path && prepared.thumb) parts.push({ path: reserved.thumb_path, blob: prepared.thumb, type: 'image/jpeg' });
-    if (reserved.preview_path && prepared.preview) parts.push({ path: reserved.preview_path, blob: prepared.preview, type: 'image/jpeg' });
-    parts.push({ path: reserved.storage_path, blob: prepared.original, type: prepared.mime });
+    const parts: { path: string; blob: Blob }[] = [];
+    if (reserved.thumb_path && prepared.thumb) parts.push({ path: reserved.thumb_path, blob: prepared.thumb });
+    if (reserved.preview_path && prepared.preview) parts.push({ path: reserved.preview_path, blob: prepared.preview });
+    parts.push({ path: reserved.storage_path, blob: prepared.original });
     const total = parts.reduce((n, p) => n + p.blob.size, 0);
     let doneBytes = 0;
     for (const part of parts) {
       assertNotCanceled();
-      const handle = uploadBlob(
-        part.path,
-        part.blob,
-        part.type,
-        (loaded) => setProgress(id, 0.05 + 0.9 * ((doneBytes + loaded) / total)),
-        `${reserved.id}:${part.path}`,
+      const target = urlFor.get(part.path);
+      if (!target) throw new Error('forbidden');
+      const handle = uploadBlob(target.url, part.blob, target.content_type, (loaded) =>
+        setProgress(id, 0.05 + 0.9 * ((doneBytes + loaded) / total)),
       );
       handles.set(id, [handle]);
       await handle.promise;
@@ -271,12 +277,12 @@ async function processItem(id: string) {
     handles.delete(id);
 
     patch(id, { status: 'finalizing', progress: 0.97 });
-    const { error: completeError } = await supabase.rpc('complete_photo_upload', {
-      p_photo_id: reserved.id,
-      p_has_thumb: hasThumb,
-      p_phash: prepared.phash,
+    // 保存先に本当にファイルが届いたかをサーバーで確かめてから公開する
+    await callStorage('complete_upload', {
+      photo_id: reserved.id,
+      has_thumb: hasThumb,
+      phash: prepared.phash,
     });
-    if (completeError) throw completeError;
 
     patch(id, { status: 'done', progress: 1, error: null });
     scheduleRefresh(item.albumId);

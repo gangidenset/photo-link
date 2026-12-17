@@ -4,6 +4,8 @@ import { useMutation } from '@tanstack/react-query';
 import { Camera, ChevronRight, Eye, FileText, HardDrive, ImageIcon, LogOut, Moon, Settings, Shield, Smartphone, Trash2, UploadCloud, User } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { queryClient } from '@/lib/queryClient';
+import { callStorage, removeFiles } from '@/lib/storageApi';
+import { uploadBlob } from '@/features/upload/transport';
 import { toMessage } from '@/lib/errors';
 import { formatBytes } from '@/lib/format';
 import { useTheme, type ThemePref } from '@/lib/theme';
@@ -60,13 +62,12 @@ export function ProfilePage() {
   const saveAvatar = useMutation({
     mutationFn: async (file: File) => {
       const blob = await toAvatarJpeg(file);
-      const path = `${userId}/avatar-${Date.now()}.jpg`;
-      const { error } = await supabase.storage.from('avatars').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
-      if (error) throw error;
+      const { path, url } = await callStorage<{ path: string; url: string }>('sign_avatar_upload');
+      await uploadBlob(url, blob, 'image/jpeg', () => undefined).promise;
       const old = profile?.avatar_path;
       const { error: e2 } = await supabase.from('profiles').update({ avatar_path: path }).eq('id', userId!);
       if (e2) throw e2;
-      if (old) await supabase.storage.from('avatars').remove([old]);
+      if (old) await removeFiles('avatars', [old]).catch(() => undefined);
     },
     onSuccess: () => {
       toast('プロフィール画像を更新しました');

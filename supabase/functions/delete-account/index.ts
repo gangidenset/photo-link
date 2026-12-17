@@ -1,11 +1,12 @@
 // アカウント削除 Edge Function
 //   1. リクエストの JWT から本人を確認
-//   2. 本人が投稿した写真と、本人が所有するアルバムの全写真を Storage から削除
+//   2. 本人が投稿した写真と、本人が所有するアルバムの全写真を保存先 (R2 など) から削除
 //   3. プロフィール画像を削除
 //   4. 所有アルバムを削除 → auth ユーザーを削除 (関連データは外部キーの CASCADE で削除)
 //
 // service_role キーはこの関数の中 (サーバー側) でのみ使用し、ブラウザには渡さない。
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { deleteObjects, isS3Configured, listKeys, objectKey } from '../_shared/s3.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -56,16 +57,11 @@ Deno.serve(async (req) => {
       }
       if (!data || data.length < PAGE) break;
     }
-    for (let i = 0; i < paths.length; i += 100) {
-      const { error } = await admin.storage.from('photos').remove(paths.slice(i, i + 100));
-      if (error) throw error;
-    }
+    if (!isS3Configured) throw new Error('storage_not_configured');
+    await deleteObjects(paths.map((p) => objectKey('photos', p)));
 
     // プロフィール画像
-    const { data: avatars } = await admin.storage.from('avatars').list(user.id, { limit: 1000 });
-    if (avatars && avatars.length > 0) {
-      await admin.storage.from('avatars').remove(avatars.map((f) => `${user.id}/${f.name}`));
-    }
+    await deleteObjects(await listKeys(`avatars/${user.id}/`));
 
     // 所有アルバム (他のメンバーの写真行も CASCADE で削除)
     if (ownedIds.length > 0) {

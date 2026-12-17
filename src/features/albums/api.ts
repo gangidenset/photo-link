@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
 import { queryClient } from '@/lib/queryClient';
+import { removeFiles } from '@/lib/storageApi';
 import type { AlbumMember, AlbumWithCover, Invitation, JoinRequest, MyUsage } from '@/types/db';
 
 const ALBUM_SELECT = '*, cover:photos!albums_cover_photo_id_fkey(id, thumb_path, preview_path)';
@@ -139,12 +140,9 @@ export async function setAlbumCover(albumId: string, photoId: string) {
   void queryClient.invalidateQueries({ queryKey: ['album', albumId] });
 }
 
-/** Storage のファイルを 100 件ずつ削除 */
+/** 保存先 (R2 など) の写真ファイルを削除 */
 export async function removeStorageFiles(paths: string[]) {
-  for (let i = 0; i < paths.length; i += 100) {
-    const { error } = await supabase.storage.from('photos').remove(paths.slice(i, i + 100));
-    if (error) throw error;
-  }
+  await removeFiles('photos', paths);
 }
 
 /** アルバム削除: 先に Storage のファイルを消してから DB の行を消す */

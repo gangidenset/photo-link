@@ -34,3 +34,6 @@ secret = "env(SUPABASE_AUTH_GOOGLE_SECRET)"
 
 [functions.delete-account]
 verify_jwt = true
+
+[functions.storage]
+verify_jwt = true

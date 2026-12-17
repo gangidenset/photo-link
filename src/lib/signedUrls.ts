@@ -3,9 +3,7 @@
 //   一覧表示で 1 枚ずつリクエストすると遅いため、同時に要求されたパスをまとめて
 //   1 回の API 呼び出しで取得し、期限の少し前まで使い回す。
 import { useSyncExternalStore } from 'react';
-import { supabase } from './supabase';
-
-type Bucket = 'photos' | 'avatars';
+import { signRead, type StorageBucket as Bucket } from './storageApi';
 
 const EXPIRES_IN = 60 * 60; // 1 時間
 const REFRESH_MARGIN_MS = 5 * 60 * 1000;
@@ -35,16 +33,13 @@ async function flush() {
   pending.clear();
   for (const [bucket, set] of batches) {
     const paths = [...set];
-    // API の 1 回あたりの上限を考慮して 100 件ずつ
-    for (let i = 0; i < paths.length; i += 100) {
-      const chunk = paths.slice(i, i + 100);
+    // API の 1 回あたりの上限を考慮して 200 件ずつ
+    for (let i = 0; i < paths.length; i += 200) {
+      const chunk = paths.slice(i, i + 200);
       try {
-        const { data, error } = await supabase.storage.from(bucket).createSignedUrls(chunk, EXPIRES_IN);
-        if (error) throw error;
+        const { urls } = await signRead(bucket, chunk);
         const expiresAt = Date.now() + EXPIRES_IN * 1000;
-        for (const item of data ?? []) {
-          if (item.signedUrl && item.path) cache.set(key(bucket, item.path), { url: item.signedUrl, expiresAt });
-        }
+        for (const item of urls) cache.set(key(bucket, item.path), { url: item.url, expiresAt });
       } catch (e) {
         console.warn('signed url error', e);
       } finally {
@@ -84,10 +79,12 @@ export async function getSignedUrl(
     const cached = cache.get(key(bucket, path));
     if (cached && cached.expiresAt - Date.now() > REFRESH_MARGIN_MS) return cached.url;
   }
-  const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, EXPIRES_IN, options);
-  if (error || !data) throw error ?? new Error('signed_url_failed');
-  if (!options?.download) cache.set(key(bucket, path), { url: data.signedUrl, expiresAt: Date.now() + EXPIRES_IN * 1000 });
-  return data.signedUrl;
+  const download = options?.download === true ? (path.split('/').pop() ?? 'file') : options?.download || null;
+  const { urls } = await signRead(bucket, [path], download);
+  const url = urls[0]?.url;
+  if (!url) throw new Error('forbidden');
+  if (!download) cache.set(key(bucket, path), { url, expiresAt: Date.now() + EXPIRES_IN * 1000 });
+  return url;
 }
 
 function subscribe(cb: () => void) {

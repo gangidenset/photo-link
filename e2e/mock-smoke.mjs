@@ -94,7 +94,7 @@ function createMock({ failFirstUploadsFor = null, memberView = null } = {}) {
         { ...members[1], user_id: USER_ID, role: 'member', can_invite: memberView.canInvite, profile: profile(USER_ID, 'テスト太郎') },
       ]
     : members.map((m) => ({ can_invite: false, ...m }));
-  const state = { begin: 0, complete: 0, uploads: new Map(), tus: new Map(), failures: 0, gpsFile: null };
+  const state = { begin: 0, complete: 0, uploads: new Map(), reserved: new Map(), failures: 0, gpsFile: null };
   let thumbPng;
 
   async function handler(route) {
@@ -157,10 +157,6 @@ function createMock({ failFirstUploadsFor = null, memberView = null } = {}) {
       state.deletedIds = [...(state.deletedIds ?? []), ...ids];
       return route.fulfill({ status: 204, headers: { 'content-range': `*/${ids.length}`, 'access-control-allow-origin': '*', 'access-control-expose-headers': '*' } });
     }
-    if (path === '/storage/v1/object/photos' && method === 'DELETE') {
-      state.removedPaths = [...(state.removedPaths ?? []), ...(req.postDataJSON()?.prefixes ?? [])];
-      return json([]);
-    }
     if (path === '/rest/v1/photos') {
       const id = url.searchParams.get('id')?.replace('eq.', '');
       if (id) return json(single ? (photos.find((p) => p.id === id) ?? null) : photos.filter((p) => p.id === id));
@@ -189,40 +185,61 @@ function createMock({ failFirstUploadsFor = null, memberView = null } = {}) {
       }
       const base = `${body.p_album_id}/${id}/`;
       const ext = body.p_mime_type === 'video/mp4' ? 'mp4' : 'jpg';
-      return json({
+      const row = {
         id,
         storage_path: `${base}original.${ext}`,
         thumb_path: body.p_has_thumb ? `${base}thumb.jpg` : null,
         preview_path: body.p_has_thumb && body.p_media_type === 'image' ? `${base}preview.jpg` : null,
         resumed: false,
         _name: body.p_original_filename,
-      });
+      };
+      state.reserved.set(id, { ...row, mime: body.p_mime_type });
+      return json(row);
     }
-    if (path === '/rest/v1/rpc/complete_photo_upload') {
-      state.complete++;
-      if (/^[0-9a-f]{16}$/.test(req.postDataJSON().p_phash ?? '')) state.phashes = (state.phashes ?? 0) + 1;
-      return json({ ...photos[0], id: req.postDataJSON().p_photo_id });
+    // 保存先の窓口 (Edge Function: functions/storage)
+    if (path === '/functions/v1/storage' && method === 'POST') {
+      const body = req.postDataJSON();
+      const signed = (p) => `${SB}/s3/${body.bucket ?? 'photos'}/${p}?X-Amz-Signature=t${body.download ? `&dl=${encodeURIComponent(body.download)}` : ''}`;
+      switch (body.action) {
+        case 'sign_read':
+          return json({ urls: body.paths.map((p) => ({ path: p, url: signed(p) })), expires_in: 3600 });
+        case 'sign_upload': {
+          const r = state.reserved.get(body.photo_id);
+          const parts = [{ path: r.storage_path, ct: r.mime }];
+          if (r.thumb_path) parts.push({ path: r.thumb_path, ct: 'image/jpeg' });
+          if (r.preview_path) parts.push({ path: r.preview_path, ct: 'image/jpeg' });
+          return json({ urls: parts.map((x) => ({ path: x.path, content_type: x.ct, url: `${SB}/s3/photos/${x.path}?X-Amz-Signature=t` })) });
+        }
+        case 'complete_upload': {
+          const r = state.reserved.get(body.photo_id);
+          if (!state.uploads.has(r.storage_path)) return json({ error: 'file_not_uploaded' }, 409);
+          state.complete++;
+          if (/^[0-9a-f]{16}$/.test(body.phash ?? '')) state.phashes = (state.phashes ?? 0) + 1;
+          return json({ photo: { ...photos[0], id: body.photo_id } });
+        }
+        case 'sign_avatar_upload':
+          return json({ path: `${USER_ID}/avatar.jpg`, url: `${SB}/s3/avatars/${USER_ID}/avatar.jpg?X-Amz-Signature=t` });
+        case 'delete':
+          state.removedPaths = [...(state.removedPaths ?? []), ...body.paths];
+          return json({ removed: body.paths.length });
+      }
+      return json({ error: 'unknown_action' }, 400);
     }
 
-    // Storage: 署名付き URL
-    if (path === '/storage/v1/object/sign/photos' || path === '/storage/v1/object/sign/avatars') {
-      const { paths } = req.postDataJSON();
-      return json(paths.map((p) => ({ path: p, signedURL: `/object/sign/photos/${p}?token=t`, error: null })));
-    }
-    if (path.startsWith('/storage/v1/object/sign/') && method === 'POST') return json({ signedURL: `${path.replace('/storage/v1', '')}?token=t` });
-    if (path.startsWith('/storage/v1/object/sign/') && method === 'GET') {
-      // 本物の Storage と同様、download 指定時は添付ファイルとして返す
-      const dl = url.searchParams.get('download');
+    // 保存先 (R2 を想定): 署名付き URL での取得
+    if (path.startsWith('/s3/') && method === 'GET') {
+      // 本物と同様、download 指定時は添付ファイルとして返す
+      const dl = url.searchParams.get('dl');
       const headers = { 'access-control-allow-origin': '*', ...(dl !== null ? { 'content-disposition': `attachment; filename="${encodeURIComponent(dl || 'file')}"` } : {}) };
-      const objectPath = decodeURIComponent(path.replace('/storage/v1/object/sign/photos/', ''));
+      const objectPath = decodeURIComponent(path.replace(/^\/s3\/(photos|avatars)\//, ''));
       const override = state.thumbOverrides?.[objectPath];
       if (override) return route.fulfill({ status: 200, contentType: 'image/jpeg', body: override, headers });
       return route.fulfill({ status: 200, contentType: 'image/png', body: thumbPng, headers });
     }
 
-    // Storage: 通常アップロード
-    if (path.startsWith('/storage/v1/object/photos/') && method === 'POST') {
-      const objectPath = decodeURIComponent(path.replace('/storage/v1/object/photos/', ''));
+    // 保存先: 署名付き URL への送信 (PUT)
+    if (path.startsWith('/s3/photos/') && method === 'PUT') {
+      const objectPath = decodeURIComponent(path.replace('/s3/photos/', ''));
       if (failFirstUploadsFor && objectPath.endsWith('original.jpg') && state.failures < 3) {
         const begun = objectPath.split('/')[1];
         if (begun === failFirstUploadsFor.id) {
@@ -231,25 +248,7 @@ function createMock({ failFirstUploadsFor = null, memberView = null } = {}) {
         }
       }
       state.uploads.set(objectPath, req.postDataBuffer());
-      return json({ Key: `photos/${objectPath}` });
-    }
-
-    // Storage: TUS (再開可能アップロード)
-    if (path === '/storage/v1/upload/resumable' && method === 'POST') {
-      const id = `tus${state.tus.size + 1}`;
-      const len = Number(req.headers()['upload-length']);
-      const body = req.postDataBuffer() ?? Buffer.alloc(0);
-      state.tus.set(id, { len, received: body.length });
-      return route.fulfill({
-        status: 201,
-        headers: { location: `${SB}/storage/v1/upload/resumable/${id}`, 'upload-offset': String(body.length), 'tus-resumable': '1.0.0', 'access-control-allow-origin': '*', 'access-control-expose-headers': '*' },
-      });
-    }
-    if (path.startsWith('/storage/v1/upload/resumable/')) {
-      const id = path.split('/').pop();
-      const t = state.tus.get(id);
-      if (method === 'PATCH') t.received += (req.postDataBuffer() ?? Buffer.alloc(0)).length;
-      return route.fulfill({ status: method === 'PATCH' ? 204 : 200, headers: { 'upload-offset': String(t.received), 'upload-length': String(t.len), 'tus-resumable': '1.0.0', 'access-control-allow-origin': '*', 'access-control-expose-headers': '*' } });
+      return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', etag: '"t"' } });
     }
 
     return json({ message: `unmocked ${method} ${path}` }, 404);
@@ -622,7 +621,7 @@ for (const [label, device] of [
     const text = await page.locator('main').innerText();
     check('iPhone: 再試行後に全件完了 (重複 1 件はスキップ)', text.includes('完了 121 / 122 件') && text.includes('スキップ 1 件'), text.split('\n').slice(0, 4).join(' / '));
     check('iPhone: 完了処理の呼び出し回数', mock.state.complete === 121, `complete=${mock.state.complete}`);
-    check('iPhone: 8MB 動画は TUS (再開可能アップロード) で送信', [...mock.state.tus.values()].some((t) => t.received === t.len && t.len >= 8 * 1024 * 1024));
+    check('iPhone: 8MB 動画を保存先へ送信', [...mock.state.uploads.entries()].some(([k, b]) => k.endsWith('original.mp4') && b && b.length >= 8 * 1024 * 1024));
     await page.screenshot({ path: `${OUT}/${label}-17-done.png` });
 
     // GPS 除去の確認: 4 枚目 (index 3) のオリジナル

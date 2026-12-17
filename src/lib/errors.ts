@@ -30,6 +30,8 @@ const MESSAGES: Record<string, string> = {
   storage_quota_exceeded: 'ストレージ容量の上限に達しました。',
   file_not_uploaded: 'ファイルのアップロードが完了していません。再試行してください。',
   mime_mismatch: 'ファイルの種類が一致しません。',
+  size_mismatch: 'ファイルが正しく送信されませんでした。再試行してください。',
+  storage_not_configured: 'ファイルの保存先が設定されていません。管理者にお知らせください。',
   photo_not_found: '写真が見つかりません。',
   'Failed to fetch': '通信できませんでした。電波の良い場所で再度お試しください。',
   'Load failed': '通信できませんでした。電波の良い場所で再度お試しください。',
