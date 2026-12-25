@@ -22,6 +22,8 @@ R2 だけでなく、S3 互換のストレージ（Backblaze B2、AWS S3 など�
 今ある写真・動画が消えてもよければ、コピーは不要です。Supabase のプランを上げる必要もありません。
 次の A か B を選んでください。
 
+> ダッシュボードに「All services are restricted … wait until the start of your next billing period」と表示されている場合、ファイルを消しても、次の請求期間が始まるまで制限は解除されません。すぐに使いたい場合は B を選んでください。
+
 ### A. 今のプロジェクトのまま、ファイルだけ消す（アカウントとアルバムは残る）
 
 1. 下の「1. Cloudflare R2 を準備する」を行う。
@@ -39,7 +41,9 @@ R2 だけでなく、S3 互換のストレージ（Backblaze B2、AWS S3 など�
 
 ### B. Supabase のプロジェクトを作り直す（アカウントも含めて全部リセット。いちばん確実）
 
-1. Supabase で新しいプロジェクトを作る（無料プラン）。
+1. Supabase で**新しい Organization を作り**、その中に新しいプロジェクトを作る（無料プラン）。
+   - 容量超過の制限は Organization 単位でかかります（「All services are restricted」）。そのため、同じ Organization の中に作り直しても制限されたままです。
+   - 無料プロジェクトは、1 人 2 つまでです。足りない場合は、古いプロジェクトを削除してから作ってください。
 2. `supabase link --project-ref <新しいプロジェクトの ref>` を実行し、続けて `supabase db push` で DB を作る。
 3. ログインの設定をやり直す（[SETUP.md](./SETUP.md) の Auth の手順）。
    - Site URL とリダイレクト URL
