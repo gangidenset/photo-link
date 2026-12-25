@@ -8,6 +8,11 @@ import { callStorage, removeFiles } from '@/lib/storageApi';
 import { uploadBlob } from '@/features/upload/transport';
 import { toMessage } from '@/lib/errors';
 import { formatBytes } from '@/lib/format';
+
+// この値以上の上限は「無制限」として表示する (supabase/migrations/20261218000002_remove_per_user_limits.sql)
+const UNLIMITED_STORAGE_BYTES = 1024 ** 4; // 1TB
+const UNLIMITED_ALBUMS = 100_000;
+const isUnlimited = (value: number, threshold: number) => value >= threshold;
 import { useTheme, type ThemePref } from '@/lib/theme';
 import { TEXT_SIZE_LABEL, effectiveTextSize, useDisplay, type TextSize } from '@/lib/display';
 import { useAuth, useMyProfile } from '@/features/auth/AuthProvider';
@@ -134,10 +139,16 @@ export function ProfilePage() {
               </h2>
               <span className="rounded-full bg-accent-soft px-3 py-0.5 text-xs font-semibold text-accent">{usage.plan.name}プラン</span>
             </div>
-            <ProgressBar value={usage.storage_bytes / usage.plan.max_storage_bytes} className="mt-4 h-2" />
-            <p className="mt-2 text-sm text-ink-2">
-              {formatBytes(usage.storage_bytes)} / {formatBytes(usage.plan.max_storage_bytes)} 使用中
-            </p>
+            {isUnlimited(usage.plan.max_storage_bytes, UNLIMITED_STORAGE_BYTES) ? (
+              <p className="mt-4 text-sm text-ink-2">{formatBytes(usage.storage_bytes)} 使用中</p>
+            ) : (
+              <>
+                <ProgressBar value={usage.storage_bytes / usage.plan.max_storage_bytes} className="mt-4 h-2" />
+                <p className="mt-2 text-sm text-ink-2">
+                  {formatBytes(usage.storage_bytes)} / {formatBytes(usage.plan.max_storage_bytes)} 使用中
+                </p>
+              </>
+            )}
             <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
               <div className="rounded-xl bg-surface-2 p-3">
                 <dt className="text-xs text-ink-3">投稿した写真・動画</dt>
@@ -146,7 +157,10 @@ export function ProfilePage() {
               <div className="rounded-xl bg-surface-2 p-3">
                 <dt className="text-xs text-ink-3">作成したアルバム</dt>
                 <dd className="text-lg font-semibold">
-                  {usage.album_count} <span className="text-xs font-normal text-ink-3">/ {usage.plan.max_albums}</span>
+                  {usage.album_count}
+                  {!isUnlimited(usage.plan.max_albums, UNLIMITED_ALBUMS) && (
+                    <span className="text-xs font-normal text-ink-3"> / {usage.plan.max_albums}</span>
+                  )}
                 </dd>
               </div>
             </dl>

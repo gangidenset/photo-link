@@ -25,7 +25,7 @@ select pg_size_pretty(sum((metadata->>'size')::bigint)) from storage.objects whe
 ```sql
 update public.profiles set plan_id = 'plus' where id = '<ユーザーの UUID>';
 -- プランの上限値を変更する場合
-update public.plans set max_storage_bytes = 10737418240 where id = 'free';
+update public.plans set max_storage_bytes = 10737418240 where id = 'free';  -- 既定は事実上無制限 (20261218000002)
 ```
 
 ## 定期メンテナンス
@@ -52,3 +52,12 @@ update public.plans set max_storage_bytes = 10737418240 where id = 'free';
 
 - service_role キーが漏れた疑いがある場合: **Project Settings → API** でキーを再発行 (Roll) し、Edge Function を再デプロイ
 - 不正なアップロードの通報があった場合: SQL Editor で該当写真を特定し、Storage のファイルと `photos` の行を削除。必要に応じてユーザーを **Authentication → Users** から停止 (Ban)
+
+
+## 使用量の見張り (写真を R2 に移した後)
+
+1 人あたりの上限は設けていないので、全体の使用量を時々確認する。
+
+- **Cloudflare R2**: ダッシュボード → R2 → 概要で保存量を確認。無料枠は 10GB / 月で、超えても止まらず従量課金 (1GB あたり約 0.015 ドル / 月)。
+  急な課金が心配なら Notifications で請求額のアラート (Billing) を設定する。
+- **Supabase**: Reports / Usage で DB 容量 (無料 500MB)・Edge Function 呼び出し (50 万回 / 月) を確認。上限に近づくと登録メールに通知が届く。

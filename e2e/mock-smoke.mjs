@@ -172,7 +172,7 @@ function createMock({ failFirstUploadsFor = null, memberView = null } = {}) {
       return json(isNext ? filtered.slice(60) : filtered.slice(0, 60));
     }
     if (path === '/rest/v1/rpc/get_my_usage')
-      return json({ plan: { id: 'free', name: 'フリー', max_albums: 20, max_storage_bytes: 5368709120, max_image_bytes: 52428800, max_video_bytes: 209715200, max_video_duration_sec: 300, features: {} }, storage_bytes: 1288490188, photo_count: 312, album_count: 3 });
+      return json({ plan: { id: 'free', name: 'フリー', max_albums: 1000000, max_storage_bytes: 1125899906842624, max_image_bytes: 52428800, max_video_bytes: 209715200, max_video_duration_sec: 300, features: {} }, storage_bytes: 1288490188, photo_count: 312, album_count: 3 });
     if (path === '/rest/v1/rpc/begin_photo_upload') {
       const body = req.postDataJSON();
       // 本番の RPC と同様、同じファイル (指紋) の再試行は同じ行を返す
